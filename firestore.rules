@@ -1,0 +1,83 @@
+rules_version = '2';
+
+service cloud.firestore {
+   match /databases/{database}/documents {
+
+    match /users/{userId} {
+      allow create, delete: if false;
+      allow read, update: if request.auth != null
+        && request.auth.uid == userId;
+
+      match /likes/{postId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.postId == postId
+          && request.resource.data.keys().hasOnly([
+            "postId",
+            "createdAt"
+          ]);
+        allow delete: if request.auth != null && request.auth.uid == userId;
+        allow update: if false;
+      }
+    }
+
+    match /posts/{postId} {
+      allow read: if request.auth != null;
+
+      allow create: if request.auth != null
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.likeCount == 0
+        && request.resource.data.commentCount == 0
+        && (
+          (request.resource.data.text is string
+            && request.resource.data.text.size() > 0)
+          ||
+          (request.resource.data.imageUrl is string
+            && request.resource.data.imageUrl.size() > 0)
+        )
+        && request.resource.data.keys().hasOnly([
+          "text",
+          "imageUrl",
+          "userId",
+          "authorName",
+          "authorAvatarUrl",
+          "likeCount",
+          "commentCount",
+          "createdAt"
+        ]);
+
+      // Allow authors to update their own post fields (except likeCount increments).
+      allow update: if request.auth != null
+        && request.auth.uid == resource.data.userId;
+
+      // Allow any signed-in user to update only likeCount by +/- 1.
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly(["likeCount"])
+        && (
+          request.resource.data.likeCount == resource.data.likeCount + 1
+          || request.resource.data.likeCount == resource.data.likeCount - 1
+        )
+        && request.resource.data.likeCount >= 0;
+      allow delete: if request.auth != null
+        && request.auth.uid == resource.data.userId;
+
+      match /comments/{commentId} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.keys().hasOnly([
+            "text",
+            "userId",
+            "authorName",
+            "authorAvatarUrl",
+            "createdAt"
+          ]);
+        allow update, delete: if request.auth != null
+          && request.auth.uid == resource.data.userId;
+      }
+    }
+  }
+}
