@@ -29,7 +29,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 
 export default function PostsPage() {
   const router = useRouter();
@@ -121,7 +121,7 @@ export default function PostsPage() {
       setUnreadCount(0);
       return;
     }
-
+    console.log("useEffect");
     setLoading(true);
     void Promise.all([
       fetchPosts(),
@@ -146,6 +146,15 @@ export default function PostsPage() {
       setRefreshing(false);
     }
   }, [fetchLikes, fetchPosts, fetchUnreadNotifications, user?.uid]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!user?.uid) return;
+      console.log("useFocusEffect");
+
+      handleRefresh();
+    }, [handleRefresh, user?.uid]),
+  );
 
   const toggleLike = useCallback(
     async (postId: string) => {
