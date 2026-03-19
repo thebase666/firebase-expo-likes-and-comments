@@ -20,6 +20,28 @@ service cloud.firestore {
         allow delete: if request.auth != null && request.auth.uid == userId;
         allow update: if false;
       }
+
+      match /notifications/{notificationId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        // Simple "mark as read" only.
+        allow update: if request.auth != null
+          && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).changedKeys().hasOnly(["read"])
+          && request.resource.data.read == true;
+        allow create: if request.auth != null
+          && request.resource.data.keys().hasOnly([
+            "type",
+            "actorId",
+            "actorName",
+            "postId",
+            "commentText",
+            "read",
+            "createdAt"
+          ])
+          && request.resource.data.actorId == request.auth.uid
+          && request.resource.data.read == false;
+        allow delete: if false;
+      }
     }
 
     match /posts/{postId} {
@@ -51,14 +73,27 @@ service cloud.firestore {
       allow update: if request.auth != null
         && request.auth.uid == resource.data.userId;
 
-      // Allow any signed-in user to update only likeCount by +/- 1.
+      // Allow any signed-in user to update likeCount/commentCount by +/- 1.
+      // (Separated so old docs missing a field won't block updates.)
       allow update: if request.auth != null
-        && request.resource.data.diff(resource.data).changedKeys().hasOnly(["likeCount"])
         && (
-          request.resource.data.likeCount == resource.data.likeCount + 1
-          || request.resource.data.likeCount == resource.data.likeCount - 1
-        )
-        && request.resource.data.likeCount >= 0;
+          (
+            request.resource.data.diff(resource.data).changedKeys().hasOnly(["likeCount"])
+            && (
+              request.resource.data.likeCount == resource.data.likeCount + 1
+              || request.resource.data.likeCount == resource.data.likeCount - 1
+            )
+            && request.resource.data.likeCount >= 0
+          )
+          || (
+            request.resource.data.diff(resource.data).changedKeys().hasOnly(["commentCount"])
+            && (
+              request.resource.data.commentCount == resource.data.commentCount + 1
+              || request.resource.data.commentCount == resource.data.commentCount - 1
+            )
+            && request.resource.data.commentCount >= 0
+          )
+        );
       allow delete: if request.auth != null
         && request.auth.uid == resource.data.userId;
 

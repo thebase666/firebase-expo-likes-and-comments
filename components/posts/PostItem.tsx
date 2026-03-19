@@ -148,6 +148,18 @@ export function PostItem({
       await updateDoc(doc(db, "posts", post.id), {
         commentCount: increment(1),
       });
+
+      if (post.userId !== user.uid) {
+        await addDoc(collection(db, "users", post.userId, "notifications"), {
+          type: "comment",
+          actorId: user.uid,
+          actorName: profile?.nickname ?? "Someone",
+          postId: post.id,
+          commentText: text,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      }
       await loadComments();
     } catch (error) {
       console.error("Error creating comment:", error);

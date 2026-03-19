@@ -2,11 +2,13 @@ import { Post, PostItem, UserProfile } from "@/components/posts/PostItem";
 import { useAuth } from "@/contexts/AuthContext";
 import { db } from "@/firebase";
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
   getDoc,
   getDocs,
+  getCountFromServer,
   increment,
   limit,
   orderBy,
@@ -14,24 +16,29 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from "firebase/firestore";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
 
 export default function PostsPage() {
+  const router = useRouter();
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [likedPostIds, setLikedPostIds] = useState<Set<string>>(new Set());
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [processingLikePostId, setProcessingLikePostId] = useState<
     string | null
   >(null);
@@ -76,6 +83,21 @@ export default function PostsPage() {
   }, [user?.uid]); // one query to get all liked posts ids
   // two queries to get all posts and all liked posts ids
 
+  const fetchUnreadNotifications = useCallback(async () => {
+    if (!user?.uid) return;
+    try {
+      const unreadQuery = query(
+        collection(db, "users", user.uid, "notifications"),
+        where("read", "==", false),
+        limit(100),
+      );
+      const countSnap = await getCountFromServer(unreadQuery);
+      setUnreadCount(countSnap.data().count);
+    } catch {
+      setUnreadCount(0);
+    }
+  }, [user?.uid]);
+
   useEffect(() => {
     if (!user?.uid) {
       setProfile(null);
@@ -96,25 +118,34 @@ export default function PostsPage() {
     if (!user?.uid) {
       setLoading(false);
       setLikedPostIds(new Set());
+      setUnreadCount(0);
       return;
     }
 
     setLoading(true);
-    void Promise.all([fetchPosts(), fetchLikes()]).finally(() => {
+    void Promise.all([
+      fetchPosts(),
+      fetchLikes(),
+      fetchUnreadNotifications(),
+    ]).finally(() => {
       setLoading(false);
     });
-  }, [fetchLikes, fetchPosts, user?.uid]);
+  }, [fetchLikes, fetchPosts, fetchUnreadNotifications, user?.uid]);
 
   const handleRefresh = useCallback(async () => {
     if (!user?.uid) return;
 
     setRefreshing(true);
     try {
-      await Promise.all([fetchPosts(), fetchLikes()]);
+      await Promise.all([
+        fetchPosts(),
+        fetchLikes(),
+        fetchUnreadNotifications(),
+      ]);
     } finally {
       setRefreshing(false);
     }
-  }, [fetchLikes, fetchPosts, user?.uid]);
+  }, [fetchLikes, fetchPosts, fetchUnreadNotifications, user?.uid]);
 
   const toggleLike = useCallback(
     async (postId: string) => {
@@ -158,6 +189,19 @@ export default function PostsPage() {
             createdAt: serverTimestamp(),
           });
           await updateDoc(postRef, { likeCount: increment(1) });
+
+          const target = posts.find((p) => p.id === postId);
+          const toUserId = target?.userId;
+          if (toUserId && toUserId !== user.uid) {
+            await addDoc(collection(db, "users", toUserId, "notifications"), {
+              type: "like",
+              actorId: user.uid,
+              actorName: profile?.nickname ?? "Someone",
+              postId,
+              read: false,
+              createdAt: serverTimestamp(),
+            });
+          }
         }
       } catch (error) {
         console.error("Error toggling like:", error);
@@ -185,7 +229,7 @@ export default function PostsPage() {
         setProcessingLikePostId(null);
       }
     },
-    [likedPostIds, processingLikePostId, user?.uid],
+    [likedPostIds, posts, processingLikePostId, profile?.nickname, user?.uid],
   );
 
   if (loading) {
@@ -200,8 +244,26 @@ export default function PostsPage() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.title}>All Posts</Text>
-        <Text style={styles.subtitle}>Pull down to refresh</Text>
+        <View style={styles.headerRow}>
+          <View style={styles.headerLeft}>
+            <Text style={styles.title}>All Posts</Text>
+            <Text style={styles.subtitle}>Pull down to refresh</Text>
+          </View>
+
+          <Pressable
+            onPress={() => router.push("/notifications")}
+            style={styles.bellButton}
+          >
+            <Text style={styles.bellIcon}>🔔</Text>
+            {unreadCount > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>
+                  {unreadCount > 99 ? "99+" : String(unreadCount)}
+                </Text>
+              </View>
+            )}
+          </Pressable>
+        </View>
       </View>
 
       <FlatList
@@ -254,6 +316,15 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 12,
   },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  headerLeft: {
+    flex: 1,
+  },
   title: {
     fontSize: 30,
     fontWeight: "700",
@@ -263,6 +334,36 @@ const styles = StyleSheet.create({
     marginTop: 4,
     fontSize: 14,
     color: "#8E8E93",
+  },
+  bellButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "#ECECEC",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bellIcon: {
+    fontSize: 18,
+  },
+  badge: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#E5484D",
+  },
+  badgeText: {
+    color: "#fff",
+    fontSize: 11,
+    fontWeight: "800",
   },
   content: {
     paddingBottom: 24,

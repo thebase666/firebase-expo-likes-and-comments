@@ -33,6 +33,7 @@ function RootLayoutNav() {
         <Stack.Protected guard={!!user}>
           {/* Boolean(user) */}
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="notifications" options={{ headerShown: false }} />
           <Stack.Screen
             name="modal"
             options={{ presentation: "modal", title: "Modal" }}
